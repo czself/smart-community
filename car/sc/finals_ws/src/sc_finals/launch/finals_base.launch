@@ -1,0 +1,20 @@
+<launch>
+  <!-- 厂家底盘（mobot_nav bringup_robot.launch：雷达、IMU、主控板串口 base_controller、里程计、EKF）+ 速度指令看门狗。
+       finals_chassis.launch（比赛的"底盘"终端）和 finals.launch（vendor:=true）都从这里起底盘。厂家文件不改。
+       厂家的 base_controller 只在收到 /cmd_vel 时往串口写一次速度，底盘一直按最后收到的速度走（11-11 架空实测：
+       发 0.2 m/s 后停发，4 s 里一直 0.19–0.20 m/s；它退出时也不发 0），识别节点或 move_base 中途死掉，车就一直开。
+       所以这里让它改听 /cmd_vel_safe，由 cmd_guard.py 把 /cmd_vel 原样转过去：/cmd_vel 停了 cmd_timeout 秒
+       （上一条不是 0）就补发几次 0，终端打"[底盘] … 已发停车"。move_base 每 0.2 s 发一次（controller_frequency 5），
+       正常行驶不会被打断；车上导航时要是常看到"已发停车"，把 cmd_timeout 调大。
+       guard:=false 回到厂家原来的接法（base_controller 直接听 /cmd_vel，没有看门狗） -->
+  <arg name="guard" default="true"/>
+  <arg name="cmd_timeout" default="0.5"/>
+  <group if="$(arg guard)">
+    <remap from="cmd_vel" to="cmd_vel_safe"/>
+    <include file="$(find mobot_nav)/launch/bringup_robot.launch"/>
+  </group>
+  <include unless="$(arg guard)" file="$(find mobot_nav)/launch/bringup_robot.launch"/>
+  <node if="$(arg guard)" pkg="sc_finals" type="cmd_guard.py" name="cmd_guard" output="screen" respawn="true">
+    <param name="timeout_s" value="$(arg cmd_timeout)"/>
+  </node>
+</launch>

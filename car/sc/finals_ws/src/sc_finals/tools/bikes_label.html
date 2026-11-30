@@ -1,0 +1,267 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>非机动车标注</title>
+<style>
+  html, body { margin: 0; height: 100%; font: 14px "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; background: #222; color: #ddd; }
+  #top { height: 90px; padding: 4px 8px; box-sizing: border-box; background: #333; }
+  #top .row { height: 28px; display: flex; align-items: center; gap: 10px; white-space: nowrap; overflow: hidden; }
+  #main { position: absolute; top: 90px; bottom: 0; left: 0; right: 0; display: flex; }
+  #list { width: 270px; overflow-y: auto; background: #2a2a2a; border-right: 1px solid #444; }
+  #list div { padding: 3px 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  #list div.cur { background: #446; }
+  #list .checked { color: #7d7; } #list .auto { color: #fc6; } #list .new { color: #aaa; }
+  #wrap { flex: 1; position: relative; }
+  canvas { position: absolute; left: 0; top: 0; cursor: crosshair; }
+  #note { color: #222; background: #fd4; padding: 1px 6px; border-radius: 3px; }
+  button { font: inherit; padding: 1px 8px; }
+  input, select { font: inherit; }
+  .cls { padding: 1px 6px; border-radius: 3px; }
+  .s { background: #2a2; color: #fff; } .f { background: #d33; color: #fff; } .i { background: #888; color: #fff; }
+  #msg { color: #f88; }
+</style>
+</head>
+<body>
+<div id="top">
+  <div class="row">
+    <b id="name">…</b>
+    <span>组 <input id="group" size="14"></span>
+    <span>计数方式 <select id="area"><option value="">按文件名</option><option value="parking">停车区（站立、倒伏分开数）</option><option value="street">街区（都算违停）</option></select></span>
+    <span id="status"></span>
+    <span id="count"></span>
+    <span id="msg"></span>
+  </div>
+  <div class="row">
+    <span>新框：<span id="newcls" class="cls s">站立</span></span>
+    <button id="prev">← 上一张</button><button id="ok">确认本张并下一张（Enter）</button><button id="next">下一张 →</button>
+    <span style="color:#aaa">拖空白处画框；点框选中，拖框移动、拖边角改大小；1 站立 · 2 倒伏 · 3 忽略（远处看不清的车、倒影）；Del 删框；Z 撤销；滚轮放大，右键拖动，0 复原</span>
+  </div>
+  <div class="row"><span id="note"></span></div>
+</div>
+<div id="main"><div id="list"></div><div id="wrap"><canvas id="cv"></canvas></div></div>
+<script>
+const NAMES = {standing: '站立', fallen: '倒伏', ignore: '忽略'};
+const COLOURS = {standing: '#2ecc40', fallen: '#ff4136', ignore: '#aaaaaa'};
+const KEYCLS = {'1': 'standing', 's': 'standing', '2': 'fallen', 'f': 'fallen', '3': 'ignore', 'i': 'ignore'};
+let doc = null, files = [], idx = -1, entry = null, img = new Image(), sel = -1, newCls = 'standing';
+let view = {s: 1, x: 0, y: 0}, drag = null, undo = [], saveTimer = null;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d'), wrap = document.getElementById('wrap');
+const $ = id => document.getElementById(id);
+
+function copy(o) { return JSON.parse(JSON.stringify(o)); }
+function msg(t) { $('msg').textContent = t || ''; }
+
+async function start() {
+  doc = await (await fetch('/api/doc')).json();
+  files = Object.keys(doc.images).sort();
+  const first = files.findIndex(f => doc.images[f].status !== 'checked');
+  buildList();
+  show(first >= 0 ? first : 0);
+}
+
+function buildList() {
+  const list = $('list');
+  list.innerHTML = '';
+  files.forEach((f, i) => {
+    const e = doc.images[f], d = document.createElement('div');
+    const s = e.boxes.filter(b => b.cls === 'standing').length, fl = e.boxes.filter(b => b.cls === 'fallen').length;
+    d.className = e.status + (i === idx ? ' cur' : '');
+    d.textContent = (e.status === 'checked' ? '✓ ' : e.status === 'auto' ? '· ' : '○ ') + f + '  ' + s + '/' + fl + (e.note ? ' ！' : '');
+    d.title = '组 ' + e.group + (e.note ? '\n' + e.note : '');
+    d.onclick = () => show(i);
+    list.appendChild(d);
+  });
+  const cur = list.children[idx];
+  if (cur) cur.scrollIntoView({block: 'nearest'});
+}
+
+function show(i) {
+  if (i < 0 || i >= files.length) return;
+  flush();
+  idx = i; sel = -1; undo = [];
+  entry = copy(doc.images[files[i]]);
+  img = new Image();
+  img.onload = () => { fit(); draw(); };
+  img.src = '/img?f=' + encodeURIComponent(files[i]);
+  $('name').textContent = (i + 1) + '/' + files.length + '  ' + files[i];
+  $('group').value = entry.group;
+  $('area').value = entry.area || '';
+  $('note').textContent = entry.note || '';
+  $('note').style.display = entry.note ? '' : 'none';
+  header();
+  buildList();
+}
+
+function header() {
+  const s = entry.boxes.filter(b => b.cls === 'standing').length, f = entry.boxes.filter(b => b.cls === 'fallen').length;
+  $('count').textContent = '站立 ' + s + '  倒伏 ' + f + '  忽略 ' + entry.boxes.filter(b => b.cls === 'ignore').length;
+  $('status').textContent = {new: '没标', auto: '模型给的，还没确认', checked: '已确认'}[entry.status];
+  $('status').style.color = entry.status === 'checked' ? '#7d7' : '#fc6';
+}
+
+function fit() {
+  cv.width = wrap.clientWidth; cv.height = wrap.clientHeight;
+  if (!img.width) return;
+  const s = Math.min(cv.width / img.width, cv.height / img.height);
+  view = {s: s, x: (cv.width - img.width * s) / 2, y: (cv.height - img.height * s) / 2};
+}
+
+function draw() {
+  ctx.fillStyle = '#222'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!entry) return;
+  ctx.save(); ctx.translate(view.x, view.y); ctx.scale(view.s, view.s);
+  if (img.width) ctx.drawImage(img, 0, 0);
+  ctx.restore();
+  entry.boxes.forEach((b, k) => {
+    const [x1, y1] = toScreen(b.box[0], b.box[1]), [x2, y2] = toScreen(b.box[2], b.box[3]);
+    ctx.strokeStyle = COLOURS[b.cls]; ctx.lineWidth = k === sel ? 3 : 2;
+    ctx.setLineDash(b.cls === 'ignore' ? [6, 4] : []);
+    ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+    ctx.setLineDash([]);
+    if (b.cls === 'ignore') { ctx.fillStyle = 'rgba(160,160,160,0.25)'; ctx.fillRect(x1, y1, x2 - x1, y2 - y1); }
+    ctx.font = '13px sans-serif'; ctx.fillStyle = COLOURS[b.cls];
+    ctx.fillText(NAMES[b.cls] + (b.score != null ? ' ' + b.score.toFixed(2) : ''), x1 + 2, Math.max(12, y1 - 4));
+    if (k === sel) handles(b).forEach(h => { const [hx, hy] = toScreen(h[0], h[1]); ctx.fillStyle = '#fff'; ctx.fillRect(hx - 4, hy - 4, 8, 8); });
+  });
+  if (drag && drag.kind === 'new') {
+    const [x1, y1] = toScreen(drag.x0, drag.y0), [x2, y2] = toScreen(drag.x1, drag.y1);
+    ctx.strokeStyle = COLOURS[newCls]; ctx.lineWidth = 2; ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+  }
+}
+
+function toScreen(x, y) { return [view.x + x * view.s, view.y + y * view.s]; }
+function toImage(ev) {
+  const r = cv.getBoundingClientRect();
+  return [(ev.clientX - r.left - view.x) / view.s, (ev.clientY - r.top - view.y) / view.s];
+}
+// handle k: 0..3 corners, 4..7 edge midpoints
+function handles(b) {
+  const [x1, y1, x2, y2] = b.box, mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+  return [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [mx, y1], [x2, my], [mx, y2], [x1, my]];
+}
+// edges moved by each handle: [left, top, right, bottom]
+const MOVES = [[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1], [1, 0, 0, 0]];
+
+function hit(x, y) {
+  const tol = 7 / view.s;
+  if (sel >= 0) {
+    const hs = handles(entry.boxes[sel]);
+    for (let k = 0; k < 8; k++) if (Math.abs(hs[k][0] - x) <= tol && Math.abs(hs[k][1] - y) <= tol) return {kind: 'resize', k: k};
+  }
+  let best = -1, area = Infinity;
+  entry.boxes.forEach((b, k) => {
+    const a = (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]);
+    if (x >= b.box[0] - tol && x <= b.box[2] + tol && y >= b.box[1] - tol && y <= b.box[3] + tol && a < area) { best = k; area = a; }
+  });
+  return best >= 0 ? {kind: 'move', k: best} : null;
+}
+
+function remember() { undo.push(copy(entry.boxes)); if (undo.length > 100) undo.shift(); }
+function changed() { header(); draw(); clearTimeout(saveTimer); saveTimer = setTimeout(flush, 400); entry.dirty = true; }
+
+async function flush() {
+  clearTimeout(saveTimer);
+  if (!entry || !entry.dirty || idx < 0) return;
+  delete entry.dirty;
+  const rel = files[idx], body = copy(entry);
+  body.group = $('group').value.trim() || entry.group;
+  body.area = $('area').value;
+  try {
+    const r = await fetch('/api/save', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({file: rel, entry: body})});
+    const j = await r.json();
+    if (!r.ok) { msg('没存上：' + j.error); return; }
+    doc.images[rel] = j.entry;
+    if (files[idx] === rel) { entry.boxes = copy(j.entry.boxes); entry.group = j.entry.group; draw(); }
+    msg('');
+    buildList();
+  } catch (e) { msg('没存上：' + e); }
+}
+
+cv.addEventListener('contextmenu', ev => ev.preventDefault());
+cv.addEventListener('mousedown', ev => {
+  if (!entry) return;
+  const [x, y] = toImage(ev);
+  if (ev.button === 2 || ev.button === 1) { drag = {kind: 'pan', sx: ev.clientX, sy: ev.clientY, vx: view.x, vy: view.y}; return; }
+  const h = hit(x, y);
+  if (h && h.kind === 'resize') { remember(); drag = {kind: 'resize', k: h.k, box: entry.boxes[sel].box.slice(), x0: x, y0: y}; }
+  else if (h) { sel = h.k; remember(); drag = {kind: 'move', box: entry.boxes[sel].box.slice(), x0: x, y0: y, moved: false}; }
+  else { sel = -1; drag = {kind: 'new', x0: x, y0: y, x1: x, y1: y}; }
+  draw();
+});
+window.addEventListener('mousemove', ev => {
+  if (!drag) return;
+  if (drag.kind === 'pan') { view.x = drag.vx + ev.clientX - drag.sx; view.y = drag.vy + ev.clientY - drag.sy; draw(); return; }
+  const [x, y] = toImage(ev), dx = x - drag.x0, dy = y - drag.y0;
+  if (drag.kind === 'new') { drag.x1 = x; drag.y1 = y; }
+  else if (drag.kind === 'move') { const b = drag.box; entry.boxes[sel].box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy]; drag.moved = true; }
+  else { const b = drag.box.slice(), m = MOVES[drag.k]; b[0] += m[0] * dx; b[1] += m[1] * dy; b[2] += m[2] * dx; b[3] += m[3] * dy; entry.boxes[sel].box = b; }
+  draw();
+});
+window.addEventListener('mouseup', ev => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (d.kind === 'pan') return;
+  if (d.kind === 'new') {
+    const b = [Math.min(d.x0, d.x1), Math.min(d.y0, d.y1), Math.max(d.x0, d.x1), Math.max(d.y0, d.y1)];
+    if (b[2] - b[0] >= 4 / view.s && b[3] - b[1] >= 4 / view.s) { remember(); entry.boxes.push({cls: newCls, box: tidy(b)}); sel = entry.boxes.length - 1; changed(); }
+    else draw();
+    return;
+  }
+  if (d.kind === 'move' && !d.moved) { undo.pop(); draw(); return; }
+  entry.boxes[sel].box = tidy(entry.boxes[sel].box);
+  delete entry.boxes[sel].score;
+  changed();
+});
+function tidy(b) {
+  const W = entry.size[0], H = entry.size[1];
+  let [x1, x2] = [b[0], b[2]].map(v => Math.round(Math.min(Math.max(v, 0), W))).sort((p, q) => p - q);
+  let [y1, y2] = [b[1], b[3]].map(v => Math.round(Math.min(Math.max(v, 0), H))).sort((p, q) => p - q);
+  if (x2 - x1 < 1) x2 = Math.min(W, x1 + 1);
+  if (y2 - y1 < 1) y2 = Math.min(H, y1 + 1);
+  return [x1, y1, x2, y2];
+}
+cv.addEventListener('wheel', ev => {
+  ev.preventDefault();
+  const r = cv.getBoundingClientRect(), mx = ev.clientX - r.left, my = ev.clientY - r.top;
+  const k = ev.deltaY < 0 ? 1.25 : 0.8;
+  view.x = mx - (mx - view.x) * k; view.y = my - (my - view.y) * k; view.s *= k;
+  draw();
+}, {passive: false});
+
+function setCls(c) {
+  newCls = c;
+  $('newcls').textContent = NAMES[c]; $('newcls').className = 'cls ' + c[0];
+  if (sel >= 0 && entry.boxes[sel].cls !== c) { remember(); entry.boxes[sel].cls = c; delete entry.boxes[sel].score; changed(); }
+}
+async function confirmNext() {
+  entry.status = 'checked'; entry.dirty = true;
+  await flush();
+  if (idx + 1 < files.length) show(idx + 1); else { header(); msg('最后一张了'); }
+}
+document.addEventListener('keydown', ev => {
+  if (ev.target.tagName === 'INPUT' || ev.target.tagName === 'SELECT') { if (ev.key === 'Enter') ev.target.blur(); return; }
+  const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (KEYCLS[k]) setCls(KEYCLS[k]);
+  else if ((k === 'Delete' || k === 'Backspace' || k === 'x') && sel >= 0) { remember(); entry.boxes.splice(sel, 1); sel = -1; changed(); }
+  else if (k === 'z' && undo.length) { entry.boxes = undo.pop(); sel = -1; changed(); }
+  else if (k === 'Enter' || k === ' ') confirmNext();
+  else if (k === 'ArrowRight' || k === 'd') show(idx + 1);
+  else if (k === 'ArrowLeft' || k === 'a') show(idx - 1);
+  else if (k === 'Escape') { sel = -1; draw(); }
+  else if (k === 'Tab') { if (entry.boxes.length) sel = (sel + 1) % entry.boxes.length; draw(); }
+  else if (k === '0') { fit(); draw(); }
+  else return;
+  ev.preventDefault();
+});
+$('group').addEventListener('change', () => { entry.dirty = true; flush(); });
+$('area').addEventListener('change', () => { entry.dirty = true; flush(); });
+$('prev').onclick = () => show(idx - 1);
+$('next').onclick = () => show(idx + 1);
+$('ok').onclick = () => confirmNext();
+window.addEventListener('resize', () => { fit(); draw(); });
+window.addEventListener('beforeunload', () => flush());
+start();
+</script>
+</body>
+</html>

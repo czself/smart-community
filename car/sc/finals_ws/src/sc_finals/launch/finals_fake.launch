@@ -1,0 +1,59 @@
+<launch>
+  <!-- 桌面测试（没有车）：fake_nav.py 代替底盘、导航和相机，finals_node 照常跑一轮；出发：rosrun sc_finals go.sh。
+       sign:=ahead（默认，也可写 true）禁止通行牌在第1个位置；sign:=side（或 false）在第2个位置，车在路口转到 yaw_2 才看得到；
+       sign:=none 两个位置都没有（走 unseen 默认路线）；fail:=car_2,... 这些点 move_base 到不了；
+       假红外：fake_nav 在 /fake/thermal 发 80x62 温度帧（thermal_size），D 楼第 thermal_floor 层发热；
+       thermal_format:=p2pro 改发 P2 Pro 原始帧；thermal_topic:= 空则不发 -->
+  <arg name="mission" default="$(find sc_finals)/config/mission.yaml"/>
+  <arg name="out" default="$(env HOME)/sc_finals_out"/>
+  <arg name="resume" default=""/>
+  <arg name="sign" default="ahead"/>
+  <arg name="fail" default=""/>
+  <arg name="speed" default="0.5"/>
+  <arg name="size" default="1280x720"/>
+  <arg name="light_speed" default="1.0"/>
+  <arg name="deadband_mps" default="0.012"/>   <!-- 电机死区：低于它的速度分量不动 -->
+  <arg name="deadband_rad_s" default="0.05"/>
+  <!-- 和实车一样经过速度指令看门狗（finals_base.launch）；hold:=true 时假车像实车底盘一样一直按最后的速度走 -->
+  <arg name="guard" default="true"/>
+  <arg name="cmd_timeout" default="0.5"/>
+  <arg name="hold" default="false"/>
+  <arg name="thermal_topic" default="/fake/thermal"/>
+  <arg name="thermal_size" default="80x62"/>
+  <arg name="thermal_format" default="temps"/>
+  <arg name="thermal_floor" default="2"/>
+  <arg name="mono_device" default=""/>          <!-- 桌面上接一个 USB 摄像头试单目站（camera: mono）；空 = 那些站用假相机 -->
+  <arg name="judge_host" default=""/>           <!-- 假裁判机 tools/fake_judge.py 的地址，如 http://127.0.0.1:8080；空 = 不上报 -->
+  <arg name="team" default="神临"/>
+  <node pkg="sc_finals" type="fake_nav.py" name="fake_nav" output="screen">
+    <env name="PYTHONIOENCODING" value="utf-8"/>
+    <env name="PYTHONUNBUFFERED" value="1"/>     <!-- 终端结果马上显示，输出接到文件或 tee 时也一样 -->
+    <param name="mission" value="$(arg mission)"/>
+    <param name="sign" value="$(arg sign)"/>
+    <param name="fail" value="$(arg fail)"/>
+    <param name="speed" value="$(arg speed)"/>
+    <param name="size" value="$(arg size)"/>
+    <param name="light_speed" value="$(arg light_speed)"/>
+    <param name="deadband_mps" value="$(arg deadband_mps)"/>
+    <param name="deadband_rad_s" value="$(arg deadband_rad_s)"/>
+    <param name="hold" value="$(arg hold)"/>
+    <param if="$(arg guard)" name="cmd_topic" value="/cmd_vel_safe"/>
+    <param name="thermal_topic" value="$(arg thermal_topic)"/>
+    <param name="thermal_floor" value="$(arg thermal_floor)"/>
+    <param name="thermal_size" value="$(arg thermal_size)"/>
+    <param name="thermal_format" value="$(arg thermal_format)"/>
+  </node>
+  <node if="$(arg guard)" pkg="sc_finals" type="cmd_guard.py" name="cmd_guard" output="screen" respawn="true">
+    <param name="timeout_s" value="$(arg cmd_timeout)"/>
+  </node>
+  <include file="$(find sc_finals)/launch/finals.launch">
+    <arg name="vendor" value="false"/>
+    <arg name="mission" value="$(arg mission)"/>
+    <arg name="out" value="$(arg out)"/>
+    <arg name="resume" value="$(arg resume)"/>
+    <arg name="thermal_topic" value="$(arg thermal_topic)"/>
+    <arg name="mono_device" value="$(arg mono_device)"/>
+    <arg name="judge_host" value="$(arg judge_host)"/>
+    <arg name="team" value="$(arg team)"/>
+  </include>
+</launch>

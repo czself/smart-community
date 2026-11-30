@@ -1,0 +1,4 @@
+# 不带依赖装（pip install --no-deps）：rapidocr 3.9.2 声明依赖 opencv_python（要 libGL），车上用 requirements-car.txt 里的
+# opencv-python-headless 代替（同一个 cv2）；它的其他依赖都在 requirements-car.txt。和开发机测过的同一版
+# （3.10 改成依赖 headless，但没测过，先不换）。
+rapidocr==3.9.2

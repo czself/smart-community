@@ -1,0 +1,103 @@
+#!/usr/bin/env python3
+"""决赛任务节点：加载配置和识别模块，等 /finals/start（scripts/go.sh）后跑一轮。
+
+  rosrun sc_finals finals_node _mission:=<mission.yaml> [_out:=~/sc_finals_out] [_resume:=<上一轮的输出目录>]
+                               [_thermal_device:=/dev/video2 | _thermal_serial:=/dev/ttyACM0 | _thermal_topic:=/fake/thermal]
+                               [_mono_device:=auto|/dev/v4l/by-path/...-video-index0 _mono_width:=1280 _mono_height:=720
+                                _mono_fps:=0 _mono_controls:=auto_wb=0,wb_temperature=4600]
+                               [_frames:=3] [_judge_host:=http://192.0.2.10:8080 _team:=神临] [_background:=thread]
+                               [_background_tasks:=all|counts]
+                               [_color_exposure:=auto|1-5000 _color_gain:=0-100]
+
+judge_host（裁判机地址，抄大屏顶部那行）不空时，结果同时上报裁判系统；启动时先自检一次（/api/hello，不触发计时）。
+启动时读一帧红外，打一行"红外模块位置：看得见车头 / 看不见车头（请检查模块）"（vision/thermal.py mount_check，不挡开赛）：
+看不见车头 = 模块被碰到了往上仰的位置，D 座的楼层会偏（runs/finals/dtower_1120/README.md）。
+background：人数、非机动车怎么识别。thread（默认）= 拍完就走，后台识别；off = 和 11-16 以前一样在站上识别完再走。
+background_tasks：后台识别哪些。all（默认，11-19 用户说"改"）= 每个站拍完就走，车牌、垃圾桶、火焰、仪表、红外、楼名都在
+后台识别，不再原地再看；counts = 和 11-17 一样只有人数、非机动车在后台，其余在站上识别完再走（认不准还能再看一次）。
+color_exposure / color_gain：出发前设一次 Dabai 彩色相机（backends/color_exposure.py，11-17 实车测出的顺序，0–7 s）。
+auto = 自动曝光；1–5000 = 固定曝光，单位 0.1 ms（100 = 10 ms）。增益 0–100，每次都设（增益重启驱动后还保留）。
+配置里点的 params exposure 只管那个点的照片（11-19 用户定"按站切曝光"）：开往那个点的路上切过去，离开后切回 color_exposure。
+不给（直接 rosrun 时）= 不动相机；finals.launch 默认 auto、0。
+到点以 move_base 为准，到了以后程序不再自己发 /cmd_vel 微调（组委会 11-13 答复第 10 条：不允许）；停得多准看导航的
+到点容差（finals.launch 的 dwa_xy_goal_tolerance、dwa_yaw_goal_tolerance）。
+识别依赖装在 ~/sc_finals_venv（tools/car_setup.sh install）：用系统 python3 启动时先换成那个环境的解释器
+（sc_finals/venv.py）。
+"""
+import os
+
+from sc_finals.venv import reexec
+
+reexec()
+
+import rospy  # noqa: E402
+
+from sc_finals.backends import color_exposure  # noqa: E402
+from sc_finals.backends.ros1 import RosRobot  # noqa: E402
+from sc_finals.judge import Judge  # noqa: E402
+from sc_finals.mission import Runner  # noqa: E402
+from sc_finals.plan import load  # noqa: E402
+from sc_finals.raw_frames import RawFrames  # noqa: E402
+from sc_finals.report import Reporter  # noqa: E402
+from sc_finals.vision.thermal import mount_check  # noqa: E402
+
+
+def main():
+    rospy.init_node('finals_node')
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = rospy.get_param('~mission', os.path.join(here, '..', 'config', 'mission.yaml'))
+    mission = load(os.path.expanduser(path))
+    device = rospy.get_param('~thermal_device', '')
+    topic = rospy.get_param('~thermal_topic', '')
+    serial = rospy.get_param('~thermal_serial', '')
+    mono = str(rospy.get_param('~mono_device', '') or '')
+    if mono == 'auto':                                     # the JR DF500 on whichever USB port (finals.launch default)
+        from sc_finals.backends.mono import find_device
+        mono = find_device() or ''
+        if mono:
+            rospy.loginfo('单目相机：%s' % mono)
+        else:
+            rospy.logwarn('没找到单目相机 JR DF500：params camera: mono 的站改用 Dabai（有 params dabai 的先转过去）')
+    robot = RosRobot(thermal_device=device or None, thermal_topic=topic or None, thermal_serial=serial or None,
+                     mono_device=str(mono) or None, mono_width=int(rospy.get_param('~mono_width', 1280)),
+                     mono_height=int(rospy.get_param('~mono_height', 720)), mono_fps=float(rospy.get_param('~mono_fps', 0)),
+                     mono_controls=str(rospy.get_param('~mono_controls', '')) or None)
+    reporter = Reporter(rospy.get_param('~out', '~/sc_finals_out'), emit=print)
+    judge = Judge(str(rospy.get_param('~judge_host', '')), str(rospy.get_param('~team', '')))
+    if not judge.enabled:
+        rospy.logwarn('没有设置裁判机地址（judge_host:=…），这一轮的结果只在终端输出和存图，不上报裁判系统')
+    else:
+        ok, text = judge.hello()
+        (rospy.loginfo if ok else rospy.logwarn)('[裁判] 自检%s（%s，队名 %s）：%s' % (
+            '成功' if ok else '失败', judge.host, judge.team, text))
+    ok, line = mount_check(robot)          # the infrared module knocked out of its place shows now, not at D_tower
+    (rospy.loginfo if ok else rospy.logwarn)(line)
+    exposure, gain, problems = color_exposure.parse(rospy.get_param('~color_exposure', ''),
+                                                    rospy.get_param('~color_gain', ''))
+    for line in problems:
+        rospy.logwarn(line)
+    resume = rospy.get_param('~resume', '') or None
+    raw = None                              # practice rounds: every picture as taken, to train on (raw_frames.py)
+    if str(rospy.get_param('~raw_frames', 'false')).lower() in ('true', '1', 'yes'):
+        if judge.enabled:
+            rospy.logwarn('设了裁判机地址，这是比赛：raw_frames 不生效，不存原图')
+        else:
+            raw = RawFrames(lambda: reporter.out_dir)
+            rospy.loginfo('练习：每张照片的原图存到本轮输出目录的 raw/')
+    runner = Runner(mission, robot, reporter, frames_per_station=int(rospy.get_param('~frames', 3)),
+                    resume_dir=os.path.expanduser(resume) if resume else None, judge=judge,
+                    background=str(rospy.get_param('~background', 'thread')), raw=raw,
+                    background_tasks=str(rospy.get_param('~background_tasks', 'all')),
+                    exposure=exposure, exposure_gain=gain, exposure_thread=True)
+    try:
+        runner.run()
+    finally:
+        robot.shutdown()
+    # stay up after the round: with required="true" an exit makes roslaunch print a red
+    # "REQUIRED process has died" banner under the results and stop the vendor nodes
+    rospy.loginfo('本轮已结束，结果在 %s；按 Ctrl-C 退出（一键启动的识别窗口接着会问要不要开下一轮）', reporter.out_dir)
+    rospy.spin()
+
+
+if __name__ == '__main__':
+    main()

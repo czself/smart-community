@@ -1,0 +1,69 @@
+# ==== 学校沙盘比赛配置（11-14 车上打完点后合成）：地图 sc_school_1113_nosign，右路版，一站多看写法 ====
+# 上车：拷到车上 ~/sc_site/mission.yaml（原来那份先另存），finals_start.py … mission:=/home/mowen/sc_site/mission.yaml。
+# 坐标系：原点 = 出发点（场地东北角），+x 朝西，+y 朝南，米；yaw 弧度，0 = 车头朝西，+1.5708 = 朝南，-1.5708 = 朝北，3.1416 = 朝东。
+# 来源：
+#   位姿 = runs/finals/map_20261113/points_1113_car_2135.yaml 里各点的 target（车上 ~/sc_site/points_1113.yaml 的备份，
+#     11-13、11-14 用 car/pt.py 开过去、挪过、用户看过后 keep 的；车停在 target 附近 1.5–4.8 cm 以内）。
+#     light_2 是挪后 8 cm 的 1.920、bike_park 是 0.770（车尾离线约 4.7 cm）、station_room 是挪近 7 cm 的 3.270。
+#   【待定】junction / yaw_2 车上还是"调整中"（两个朝向都开到过、没蹭墙），这里先用草稿位姿 (3.460, 0.700, 90°) / 2.26，
+#     ahead_x、ahead_x_2 是占位 [0.25, 0.75]：带牌上车后 calibrate.py junction --mark ahead_x、
+#     车转到 yaw_2 拍一张再 --mark ahead_x_2，两个朝向 keep 后把 pose、yaw_2 换掉。
+#   【没去过】A_street_s：fire_A 那个位置原地转向西北斜看 A 街南面（朝向按 A 街人偶中心 (2.72, 0.50) 算，
+#     atan2(0.50 − 1.15, 2.72 − 1.87) = −0.65）。上车先开过去拍一张，看斜着能不能认出正面的人偶，不行就往西挪。
+#   车上实测：car_1/2/3 的 plate_xy（11-14 整幅 OCR 读出的车牌中心）、fire_B 的 roi（楼名"艺术大厦"和 2 个火焰都读对）。
+#   【按照片定的】fire_A、fire_C 的 roi（只框本楼）：照片 pts/fire_A_143905.jpg 楼宇 A 占画面宽 0.555–0.78；pts/fire_C_141419.jpg
+#     楼宇 C 占 0.385–0.625，不框时背景桌上一个橙色小东西（0.674 起）也被数成火焰（数出 5 个，实际 4 个），右边界 0.63 就是为了把它
+#     隔开。照片左右平移 ±4%（车停偏约 ±3°）时两站火焰数都对（fire_A 3 个、fire_C 4 个）。
+#   【按照片估的，上车要看】B_street_w 的 names 两个框：照片 pts/B_street_w_123438.jpg（1920×1080）左边"和平公寓"= 楼宇 A
+#     (fire_A)，中间偏右"晨光大厦"= 楼宇 C (fire_C)，中间那栋是楼宇 B 的背面（没有牌）。牌只有约 60 px 宽。
+#     比赛程序在这张照片上用这两个框两个楼名都读对（置信度 1.0）；照片左右平移 ±8% 画面宽（车停偏约 ±6°）也都读对。
+#     框比楼宽出不少就是为了这个余量（只框住楼本身时只容得下 ±2%，约 1.5°）。正式跑前在车上停好拍一张再看一眼。
+#   【占位】D_tower 的 building_rows [6, 56]：车停在 D_tower 用 calibrate.py D_tower --floors-by-heat 标。
+#     A_street、B_street、B_street_w 的 roi / min_height、bins 的 4 个桶位都没标（用默认：整幅、画面下部四等分）。
+# 时间（tools/budget_round.py --mission 本文件 重算）：按程序的预算全走不跳 via_middle 296 s、via_left 307 s，超过截止 285 s。
+#   每站都停满 work_s、车按 0.2 m/s 走时，程序会跳 A_street_s（两条路线），via_left 再跳 fire_B，都能在 285 s 前泊车；
+#   识别比 work_s 快一半时全部 15 站都做得完。A_street_s 的 value 从草稿的 4 改成 2（没去过、斜着看能认出几个人没把握，
+#   时间不够先跳它；按 4 时 via_middle 先跳 fire_B、via_left 先跳 car_3 和 bike_park，丢的是有把握的分）。
+#   其余 work_s、value 和草稿一样，等上车两条路线各计时一整轮再定。
+# 字段说明见 config/mission.yaml 开头；每个点写成一行（tools/calibrate.py 写回 params 只认单行的点）。
+start: [0.00, 0.00, 0.0000]
+budget: {limit_s: 300, margin_s: 15, speed_mps: 0.2, path_factor: 1.3}
+points:
+  light_1:   {kind: light, pose: [1.170, -0.040, 0.0000], work_s: 13}
+  A_street:  {kind: station, pose: [2.700, -0.040, 1.5708], tasks: [people, bikes], params: {street: A}, work_s: 8, value: 8}
+  # 【待定】pose、yaw_2 是草稿值（车上调整中），ahead_x、ahead_x_2 是占位
+  junction:  {kind: station, pose: [3.460, 0.700, 1.5708], tasks: [noentry], params: {ahead_x: [0.25, 0.75], yaw_2: 2.26, ahead_x_2: [0.25, 0.75]}, work_s: 8}
+  B_street:  {kind: station, pose: [2.670, 1.050, 1.5708], tasks: [people, bikes], params: {street: B}, work_s: 8, value: 8}
+  # names 两个框按照片估的（车停偏 ±6° 以内照片上都读得出），上车停好拍一张核对
+  B_street_w: {kind: station, pose: [3.460, 1.850, 3.1416], tasks: [people, bikes], params: {street: B, names: {fire_A: [0.20, 0.18, 0.40, 0.46], fire_C: [0.42, 0.15, 0.60, 0.45]}}, work_s: 9, value: 6}
+  fire_A:    {kind: station, pose: [1.870, 1.150, 3.1416], tasks: [fire], params: {building: 楼宇A, roi: [0.52, 0.0, 0.82, 0.70]}, work_s: 5, value: 4}
+  fire_B:    {kind: station, pose: [0.680, 1.610, 0.0000], tasks: [fire], params: {building: 楼宇B, roi: [0.39, 0.0, 0.65, 0.72]}, work_s: 5, value: 4}
+  fire_C:    {kind: station, pose: [1.870, 1.930, 3.1416], tasks: [fire], params: {building: 楼宇C, roi: [0.36, 0.0, 0.63, 0.70]}, work_s: 5, value: 4}
+  bins:      {kind: station, pose: [0.580, 2.640, 0.0000], tasks: [garbage], work_s: 8, value: 10}
+  light_2:   {kind: light, pose: [1.870, 1.920, 1.5708], work_s: 13}
+  # building_rows 是占位
+  D_tower:   {kind: station, pose: [3.460, 2.550, 3.1416], tasks: [thermal], params: {building: D, floors: 4, building_rows: [6, 56]}, work_s: 6, value: 10}
+  station_room: {kind: station, pose: [2.520, 3.270, -1.5708], tasks: [gauge, meter], work_s: 10, value: 14}
+  bike_park: {kind: station, pose: [0.770, 1.100, 3.1416], tasks: [bikes], params: {area: parking}, work_s: 6, value: 6}
+  car_1:     {kind: station, pose: [0.680, 3.340, 3.1416], tasks: [plate], params: {slot: 1, plate_xy: [0.447, 0.420]}, work_s: 4, value: 4}
+  car_2:     {kind: station, pose: [0.680, 2.730, 3.1416], tasks: [plate], params: {slot: 2, plate_xy: [0.584, 0.422]}, work_s: 4, value: 4}
+  car_3:     {kind: station, pose: [0.680, 2.140, 3.1416], tasks: [plate], params: {slot: 3, plate_xy: [0.470, 0.425]}, work_s: 4, value: 4}
+  park:      {kind: park, pose: [0.000, 0.000, 0.0000], work_s: 15, value: 10}
+  # 【没去过】fire_A 的位置转向西北；value 2：时间不够先跳它。放在最后：假车的合成画面按点的顺序取随机数，和 config/mission.yaml 一样排（tools/fake_scenes.py）
+  A_street_s: {kind: station, pose: [1.870, 1.150, -0.6500], tasks: [people], params: {street: A}, work_s: 6, value: 2}
+  # 途经点（11-15）：下方红绿灯的龙门架跨在中央路和下路的路口（地图上两条腿约 (2.16, 3.05)、(1.56, 3.06)，下路中线 y≈3.32）。
+  #   假车 + 真 move_base 检查（runs/finals/navsim_1115）里车在这里抄近路，车身扫到西边那条腿：先停到路口中间、转好方向再走。
+  gate_w:    {kind: via, pose: [1.850, 3.320, 0.0000]}
+  gate_n:    {kind: via, pose: [1.850, 3.320, -1.5708]}
+main: [light_1, A_street, junction]
+branch: {point: junction, present: via_middle, absent: via_left, unseen: via_left}
+routes:
+  # p8 左图（牌在第 1 个位置）：中路向东（B 街朝南看）→ 中路东头原地转向西北看 A 街南面 → 转回朝东看楼宇 A → 中央路向南（楼宇 C）
+  #   → 下方红绿灯 → 西行到左路看 D 楼 → 沿左路往北折回 0.7 m 看 B 街西面、读楼宇 A、C 的楼名 → 下路看站房 → 东行
+  #   → 右路向北（车位 1、2，垃圾桶，车位 3，楼宇 B，电动车停车区）→ 终点
+  #   左路折回这一段在第 1 个位置的牌南边，要现场确认能从 D 楼那头开过去。
+  via_middle: [B_street, A_street_s, fire_A, fire_C, light_2, gate_w, D_tower, B_street_w, station_room, car_1, car_2, bins, car_3, fire_B, bike_park, park]
+  # p8 右图（牌在第 2 个位置 = 中路路口）：左路继续向南（B 街西面朝东看、读楼名；D 楼）→ 下路东行（站房）→ 中央路北上（楼宇 A 朝东看）
+  #   → 原地转向西北看 A 街南面 → 沿中路往西 0.8 m 到 B_street 朝南看 B 街北面 → 回中央路（楼宇 C）→ 下方红绿灯 → 下路东行
+  #   → 右路向北 → 终点。中路西段在第 2 个位置的牌东边，要现场确认 B_street 那个位置从东边开得进去。
+  via_left: [B_street_w, D_tower, station_room, gate_n, fire_A, A_street_s, B_street, fire_C, light_2, car_1, car_2, bins, car_3, fire_B, bike_park, park]

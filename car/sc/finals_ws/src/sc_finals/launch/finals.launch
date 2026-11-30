@@ -1,0 +1,137 @@
+<launch>
+  <!-- 决赛一轮：厂家底盘 + 导航（用我们建的地图）+ Dabai 彩色相机 + 本节点；节点加载完后等 scripts/go.sh 的出发信号。
+       比赛时用 scripts/finals_start.py：先录屏，再分成底盘、导航、RViz、识别四个窗口启动（11-09 培训的录屏要求），
+       识别窗口里就是 finals.launch vendor:=false camera:=false。
+       vendor:=false 只起本节点（桌面测试，底盘、导航、相机由 fake_nav.py 代替：finals_fake.launch） -->
+  <arg name="map" default="map"/>
+  <arg name="costmap_map" default=""/>          <!-- 规划用的图（finals_nav.launch；不给 = 也用 map 那张） -->
+  <arg name="mission" default="$(find sc_finals)/config/mission.yaml"/>
+  <arg name="out" default="$(env HOME)/sc_finals_out"/>
+  <arg name="resume" default=""/>
+  <arg name="thermal_device" default=""/>       <!-- P2 Pro（UVC）的 /dev/videoN -->
+  <arg name="thermal_topic" default=""/>        <!-- 红外的话题：32FC1 温度帧（假车 /fake/thermal）或 P2 Pro 原始帧 -->
+  <arg name="thermal_serial" default=""/>       <!-- USB 串口红外 LSM8062（80x62）：/dev/ttyACM0，或 serial:/dev/ttyACM0:921600 -->
+  <!-- 自购单目 JR DF500（UVC，MJPG）：站点 params 写 camera: mono 的站从它取彩色图，没接或读不到时那站仍用 Dabai。
+       设备用按 USB 口的固定名字 /dev/v4l/by-path/…-video-index0（car_setup.sh check 会列出来；Dabai 也有 /dev/video*；
+       by-id 的名字在单目掉进保底模式时会变）；auto（默认，11-19 起）= 节点自己按 USB 型号找 JR DF500，换了 USB 口也找得到；
+       空 = 不用单目（shots.py 这类自己开单目的工具要先空出来）。节点启动时就打开单目、先读一帧，整轮一直开着（关闭时这颗
+       相机偶尔会掉进保底模式 058f:3841，拔插才能恢复，启动时查到会提示）；读不到画面时那站等 1 s 就改用 Dabai，
+       连续两次读不到这一轮就不再用单目。
+       宽高：YUY2 最大 640x480，更大的是 MJPG（2592x1944、1920x1080、1280x720@30 …），程序先设 MJPG 再设宽高。
+       mono_controls：摄像头不保存设置，每次打开都重设，例如 "auto_wb=0,wb_temperature=4600,brightness=10"；
+       JR DF500 没有曝光控件，auto_exposure / exposure 设了会提示不接受
+       （名字见 backends/mono.py 的 CONTROLS，数值是 V4L2 原始值，范围在车上用 v4l2-ctl 的 list-ctrls 命令看） -->
+  <arg name="mono_device" default="auto"/>
+  <arg name="mono_width" default="1280"/>
+  <arg name="mono_height" default="720"/>
+  <arg name="mono_fps" default="0"/>            <!-- 0 = 不设，用摄像头这个分辨率的默认帧率 -->
+  <arg name="mono_controls" default=""/>
+  <arg name="rviz" default="false"/>
+  <arg name="vendor" default="true"/>
+  <arg name="camera" default="$(arg vendor)"/>
+  <!-- 彩色分辨率：11-13 在车上定为 1920x1080@10（厂家 dabai_dcw2.launch 默认 640x480@10）。厂家驱动 1080p 能到 30 帧，
+       但识别程序光收图就占一个核的 32%（10 帧）/ 45%（15 帧）；车牌、垃圾贴纸小，要像素。各站的标定按这个分辨率做，换了要全部重标 -->
+  <arg name="color_width" default="1920"/>
+  <arg name="color_height" default="1080"/>
+  <arg name="color_fps" default="10"/>
+  <!-- 彩色曝光（11-17 实车测过，runs/finals/exposure_1117/NOTES.md）：识别程序在出发前用厂家驱动的服务设一次，再看一帧亮度。
+       color_exposure：auto = 自动曝光（和以前一样）；1–5000 = 固定曝光，单位 0.1 ms（100 = 10 ms；超过 1000 会降帧）。
+       这块平板前自动曝光停在 90 左右；比赛用多少要在场地灯光下定。color_gain：0–100，很猛（曝光 100 时 25 就从亮度 148 到 203），
+       每次都设：增益重启驱动后还保留。不要用厂家的 enable_color_auto_exposure:=false（画面一直黑）。固定曝光要多等约 6 s 才"准备就绪"。
+       按站切（11-19 用户定"按站切曝光"）：配置里点的 params exposure（0 = 自动，1–5000 固定）只管那个点的照片，
+       其余的点用这里的 color_exposure。开往那个点的路上就切（切到固定约 5.6 s，切回自动约 3 s），不占停站时间 -->
+  <arg name="color_exposure" default="auto"/>
+  <arg name="color_gain" default="0"/>
+  <arg name="vision_threads" default="4"/>
+  <!-- 人数、非机动车（11-17 用户定）：thread = 拍完照就走，后台一个线程识别（低优先级，站上要等的识别先做），泊车后等最后几个；
+       off = 和以前一样在站上识别完再走（后台出问题时用） -->
+  <arg name="background" default="thread"/>
+  <!-- 后台识别哪些（11-19 用户说"改"）：all = 每个站拍完就走，车牌、垃圾桶、火焰、仪表、红外、楼名都在后台识别，不再原地再看；
+       counts = 和 11-17 一样只有人数、非机动车在后台（认不准还能原地再看一次） -->
+  <arg name="background_tasks" default="all"/>
+  <!-- 练习时存原图（11-18 用户定：多跑几轮攒照片，再训练识别）：true = 每张照片按相机给的原样存到本轮输出目录的 raw/
+       （结果图上画了框，不能拿来训练），后台写，不耽误开车；设了 judge_host（比赛）就不存 -->
+  <arg name="raw_frames" default="false"/>
+  <!-- 裁判系统：识别结果上报到裁判机的大屏（红绿灯、泊车不报）。judge_host 抄大屏顶部那行，如 http://192.0.2.10:8080；
+       空 = 不上报（启动时会警告）。team 是队名，自检和上报必须一模一样。启动时先做一次自检（/api/hello，不触发计时）。
+       学校里演练用 tools/fake_judge.py 当裁判机；只查连通用 tools/judge_check.py -->
+  <arg name="judge_host" default=""/>
+  <arg name="team" default="神临"/>
+  <!-- 导航的几个 DWA 参数（vendor:=true 时有用；不给就用厂家的值，见 finals_nav.launch）。
+       到点以 move_base 为准，程序不再自己发 /cmd_vel 微调（组委会 11-13 答复第 10 条：不允许），所以车停得多准就看
+       dwa_xy_goal_tolerance（m）、dwa_yaw_goal_tolerance（rad）：厂家是 0.2 m、0.2 rad。底盘有死区（11-11 地砖上前进
+       0.10 m/s、原地转 0.5 rad/s 才动），容差小到底盘做不到时 move_base 会来回晃到超时、这个点就跳过了，所以要在
+       沙盘地垫上实测后再定 -->
+  <arg name="dwa_max_vel_x" default=""/>
+  <arg name="dwa_min_vel_x" default=""/>
+  <arg name="dwa_min_vel_theta" default=""/>
+  <arg name="dwa_max_vel_theta" default=""/>
+  <arg name="dwa_acc_lim_x" default=""/>
+  <arg name="dwa_acc_lim_y" default=""/>
+  <arg name="dwa_acc_lim_theta" default=""/>
+  <arg name="dwa_xy_goal_tolerance" default=""/>
+  <arg name="dwa_yaw_goal_tolerance" default=""/>
+  <arg name="dwa_forward_point_distance" default=""/>
+  <arg name="dwa_sim_time" default=""/>
+  <arg name="dwa_trans_stopped_vel" default=""/>
+  <arg name="dwa_theta_stopped_vel" default=""/>
+  <arg name="nav_controller_frequency" default=""/>
+  <arg name="nav_oscillation_timeout" default=""/>
+  <!-- 速度指令看门狗（vendor:=true 时随底盘一起起，见 finals_base.launch） -->
+  <arg name="guard" default="true"/>
+  <arg name="cmd_timeout" default="0.5"/>
+  <group if="$(arg vendor)">
+    <include file="$(find sc_finals)/launch/finals_base.launch">
+      <arg name="guard" value="$(arg guard)"/>
+      <arg name="cmd_timeout" value="$(arg cmd_timeout)"/>
+    </include>
+    <include file="$(find sc_finals)/launch/finals_nav.launch">
+      <arg name="map" value="$(arg map)"/>
+      <arg name="costmap_map" value="$(arg costmap_map)"/>
+      <arg name="rviz" value="$(arg rviz)"/>
+      <arg name="dwa_max_vel_x" value="$(arg dwa_max_vel_x)"/>
+      <arg name="dwa_min_vel_x" value="$(arg dwa_min_vel_x)"/>
+      <arg name="dwa_min_vel_theta" value="$(arg dwa_min_vel_theta)"/>
+      <arg name="dwa_max_vel_theta" value="$(arg dwa_max_vel_theta)"/>
+      <arg name="dwa_acc_lim_x" value="$(arg dwa_acc_lim_x)"/>
+      <arg name="dwa_acc_lim_y" value="$(arg dwa_acc_lim_y)"/>
+      <arg name="dwa_acc_lim_theta" value="$(arg dwa_acc_lim_theta)"/>
+      <arg name="dwa_xy_goal_tolerance" value="$(arg dwa_xy_goal_tolerance)"/>
+      <arg name="dwa_yaw_goal_tolerance" value="$(arg dwa_yaw_goal_tolerance)"/>
+      <arg name="dwa_forward_point_distance" value="$(arg dwa_forward_point_distance)"/>
+      <arg name="dwa_sim_time" value="$(arg dwa_sim_time)"/>
+      <arg name="dwa_trans_stopped_vel" value="$(arg dwa_trans_stopped_vel)"/>
+      <arg name="dwa_theta_stopped_vel" value="$(arg dwa_theta_stopped_vel)"/>
+      <arg name="nav_controller_frequency" value="$(arg nav_controller_frequency)"/>
+      <arg name="nav_oscillation_timeout" value="$(arg nav_oscillation_timeout)"/>
+    </include>
+  </group>
+  <include if="$(arg camera)" file="$(find orbbec_camera)/launch/dabai_dcw2.launch">
+    <arg name="color_width" value="$(arg color_width)"/>
+    <arg name="color_height" value="$(arg color_height)"/>
+    <arg name="color_fps" value="$(arg color_fps)"/>
+  </include>
+  <node pkg="sc_finals" type="finals_node" name="finals_node" output="screen" required="true">
+    <env name="SC_VISION_THREADS" value="$(arg vision_threads)"/>
+    <env name="PYTHONIOENCODING" value="utf-8"/>
+    <env name="PYTHONUNBUFFERED" value="1"/>     <!-- 终端结果马上显示，输出接到文件或 tee 时也一样 -->
+    <param name="mission" value="$(arg mission)"/>
+    <param name="background" type="str" value="$(arg background)"/>
+    <param name="background_tasks" type="str" value="$(arg background_tasks)"/>
+    <param name="raw_frames" type="str" value="$(arg raw_frames)"/>
+    <param name="out" value="$(arg out)"/>
+    <param name="resume" value="$(arg resume)"/>
+    <param name="thermal_device" value="$(arg thermal_device)"/>
+    <param name="thermal_topic" value="$(arg thermal_topic)"/>
+    <param name="thermal_serial" value="$(arg thermal_serial)"/>
+    <param name="mono_device" value="$(arg mono_device)"/>
+    <param name="mono_width" value="$(arg mono_width)"/>
+    <param name="mono_height" value="$(arg mono_height)"/>
+    <param name="mono_fps" value="$(arg mono_fps)"/>
+    <param name="mono_controls" type="str" value="$(arg mono_controls)"/>
+    <param name="judge_host" type="str" value="$(arg judge_host)"/>
+    <param name="team" type="str" value="$(arg team)"/>
+    <param name="color_exposure" type="str" value="$(arg color_exposure)"/>
+    <param name="color_gain" type="str" value="$(arg color_gain)"/>
+  </node>
+</launch>

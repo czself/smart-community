@@ -1,0 +1,18 @@
+# 车上（Ubuntu 20.04 + ROS Noetic 的系统 Python 3.8，x86_64，只有 CPU）装进 ~/sc_finals_venv 的包。
+# tools/car_setup.sh 用它在线安装，或在开发机上下载离线包；依赖的依赖由 pip 按 Python 3.8 解析。
+# rapidocr 在 requirements-car-nodeps.txt 里（不带依赖装），它要的其他包列在下面。
+numpy==1.24.4                   # 支持 3.8 的最后一版；onnxruntime 要 >= 1.21.6，系统自带的 1.17.4 不够
+opencv-python-headless==4.11.0.86  # 有 SIFT（人物参考图匹配要用；系统的 python3-opencv 4.2 没有）；headless 不要 libGL（精简系统上 opencv-python import 不了）
+onnxruntime==1.19.2             # 支持 3.8 的最后一版（1.20 起要 3.10）；wheel 要 glibc >= 2.28，20.04 是 2.31
+PyYAML==6.0.3
+Pillow==10.4.0                  # 支持 3.8 的最后一版
+shapely==2.0.7
+pyclipper==1.3.0.post6
+omegaconf==2.3.1
+antlr4-python3-runtime==4.9.3   # omegaconf 要的；PyPI 上只有源码包，离线包里是开发机上打好的 wheel
+six==1.17.0
+tqdm==4.70.1
+requests==2.32.4
+colorlog==6.12.0
+pyserial==3.5                   # 串口红外 LSM8062（backends/thermal_sources.py）；纯 Python，支持 3.8
+pytest==8.3.5                   # 只用来在车上跑单元测试

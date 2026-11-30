@@ -1,0 +1,95 @@
+<launch>
+  <!-- "导航"终端（scripts/finals_start.py 开）：厂家的地图、AMCL、move_base（mobot_nav nav.launch，地图在 mobot_nav/maps/<map>.yaml）。
+       厂家的 RViz 不在这里开：finals_start.py 另开一个摆好位置的（rviz:=true 才开厂家的，finals.launch 用）。厂家文件不改。
+       下面几个 DWA 参数（move_base/DWAPlannerROS/…）可以在启动时改，不给就用厂家 dwa_local_planner_params.yaml 里的值。
+       为什么要能改（11-11 地砖实测）：车原地转 0.5 rad/s 才转得起来，厂家 DWA 原地转在 min_vel_theta 0.1 到 max_vel_theta 0.5
+       之间（到点后转向时取航向差），大多推不动；车发指令后 0.8–1.5 s 才动，这段时间里程计是 0，DWA 每 0.2 s
+       （controller_frequency 5）只能在"当前速度 ± acc_lim_x × 0.2"里挑，0.5 时从静止只发 0.1 m/s，正好在死区边上，
+       所以 acc_lim_x、acc_lim_y 调小车更起不来。厂家写的 acc_lim_th 0.5 在 Noetic 的 DWA 里不认，转向加速度叫
+       acc_lim_theta（没设就是 3.2）。培训：限速、加速度可以调高一点，尽量别突破上限。
+       车上可以不重启先试：rosrun dynamic_reconfigure dynparam set /move_base/DWAPlannerROS min_vel_theta 0.5
+       （rqt_reconfigure 也行），定下来后写进启动命令：finals_start.py … dwa_min_vel_theta:=0.5 -->
+  <arg name="map" default="map"/>
+  <!-- 规划用的图（mobot_nav/maps/<costmap_map>.yaml）。不给 = 和原来一样，全局代价地图也用 map 那张。
+       11-21 组委会把边界板子从 4 m × 4 m 扩成 4.2 m × 4.2 m，白线没动：AMCL 拿激光和图上的墙对，板子挪了图没挪，车会被拉向
+       离最近那块板子远的一边、贴外侧白线（出发区 5 cm 内的点从 0.86–0.90 掉到 0.25–0.37）。所以定位用板子现在在哪的图
+       （map:=sc_school_1121_b42：四边墙挪到激光实测的板子内侧，往外 10.4–12.0 cm，场地里面一格不动），规划还用旧墙站在白线上
+       的那张（costmap_map:=sc_school_1113_nosign），路线、离白线的余量和调好的参数都不变（runs/finals/nav_tune_1116/boundary_1121）。 -->
+  <arg name="costmap_map" default=""/>
+  <arg name="rviz" default="false"/>
+  <arg name="dwa_max_vel_x" default=""/>           <!-- m/s，厂家 0.2（11-16 提速试 0.3） -->
+  <arg name="dwa_min_vel_x" default=""/>           <!-- m/s，厂家 −0.15（负的 = 能倒车，泊车倒进出发区用） -->
+  <arg name="dwa_min_vel_theta" default=""/>       <!-- rad/s，厂家 0.1 -->
+  <arg name="dwa_max_vel_theta" default=""/>       <!-- rad/s，厂家 0.5 -->
+  <arg name="dwa_acc_lim_x" default=""/>           <!-- m/s²，厂家 0.5 -->
+  <arg name="dwa_acc_lim_y" default=""/>           <!-- m/s²，厂家 0.5 -->
+  <arg name="dwa_acc_lim_theta" default=""/>       <!-- rad/s²，厂家没设上（写成了 acc_lim_th），DWA 默认 3.2 -->
+  <arg name="dwa_xy_goal_tolerance" default=""/>   <!-- m，厂家 0.2 -->
+  <arg name="dwa_yaw_goal_tolerance" default=""/>  <!-- rad，厂家 0.2 -->
+  <arg name="dwa_forward_point_distance" default=""/>  <!-- m，厂家 0.325：DWA 拿车头前方这一点算离路线、离终点多远；倒车时
+       终点在车后，转头能让这一点离终点更近，11-16 11:31 泊车倒进出发区时边倒边转了 25° -->
+  <arg name="dwa_sim_time" default=""/>            <!-- s，厂家 1.8：DWA 往前模拟多久；短了离目标更近才减速 -->
+  <arg name="dwa_trans_stopped_vel" default=""/>   <!-- m/s，DWA 默认 0.1：低于它才算停稳、可以判到达 -->
+  <arg name="dwa_theta_stopped_vel" default=""/>   <!-- rad/s，DWA 默认 0.1 -->
+  <!-- move_base 自己的两个（11-16 11:31 实车：5 Hz 下转向冲过头 19–35° 再往回转；转弯段 8 s 没挪 0.3 m 就进振荡恢复，
+       进恢复时 move_base 没发 0，底盘按最后的 0.6–0.72 rad/s 接着转，看门狗 0.5 s 后才补停车，8 段每段多转约 20°）。
+       controller_frequency 改了要重启导航（DWA 只在启动时按它定模拟步长）；oscillation_timeout 0 = 关掉振荡检测。 -->
+  <arg name="nav_controller_frequency" default=""/>  <!-- Hz，厂家 5 -->
+  <arg name="nav_oscillation_timeout" default=""/>   <!-- s，厂家 8（oscillation_distance 0.3 m） -->
+  <include file="$(find mobot_nav)/launch/nav.launch">
+    <arg name="map" value="$(arg map)"/>
+    <arg name="use_rviz" value="$(arg rviz)"/>
+  </include>
+  <!-- 在厂家的 include 后面：同一个参数 roslaunch 用后写的值（move_base 的 clear_params 是先清、再设全部参数，不影响） -->
+  <param if="$(eval arg('dwa_max_vel_x') != '')" name="move_base/DWAPlannerROS/max_vel_x" type="double" value="$(arg dwa_max_vel_x)"/>
+  <param if="$(eval arg('dwa_min_vel_x') != '')" name="move_base/DWAPlannerROS/min_vel_x" type="double" value="$(arg dwa_min_vel_x)"/>
+  <param if="$(eval arg('dwa_min_vel_theta') != '')" name="move_base/DWAPlannerROS/min_vel_theta" type="double" value="$(arg dwa_min_vel_theta)"/>
+  <param if="$(eval arg('dwa_max_vel_theta') != '')" name="move_base/DWAPlannerROS/max_vel_theta" type="double" value="$(arg dwa_max_vel_theta)"/>
+  <param if="$(eval arg('dwa_acc_lim_x') != '')" name="move_base/DWAPlannerROS/acc_lim_x" type="double" value="$(arg dwa_acc_lim_x)"/>
+  <param if="$(eval arg('dwa_acc_lim_y') != '')" name="move_base/DWAPlannerROS/acc_lim_y" type="double" value="$(arg dwa_acc_lim_y)"/>
+  <param if="$(eval arg('dwa_acc_lim_theta') != '')" name="move_base/DWAPlannerROS/acc_lim_theta" type="double" value="$(arg dwa_acc_lim_theta)"/>
+  <param if="$(eval arg('dwa_xy_goal_tolerance') != '')" name="move_base/DWAPlannerROS/xy_goal_tolerance" type="double" value="$(arg dwa_xy_goal_tolerance)"/>
+  <param if="$(eval arg('dwa_yaw_goal_tolerance') != '')" name="move_base/DWAPlannerROS/yaw_goal_tolerance" type="double" value="$(arg dwa_yaw_goal_tolerance)"/>
+  <param if="$(eval arg('dwa_forward_point_distance') != '')" name="move_base/DWAPlannerROS/forward_point_distance" type="double" value="$(arg dwa_forward_point_distance)"/>
+  <param if="$(eval arg('dwa_sim_time') != '')" name="move_base/DWAPlannerROS/sim_time" type="double" value="$(arg dwa_sim_time)"/>
+  <param if="$(eval arg('dwa_trans_stopped_vel') != '')" name="move_base/DWAPlannerROS/trans_stopped_vel" type="double" value="$(arg dwa_trans_stopped_vel)"/>
+  <param if="$(eval arg('dwa_theta_stopped_vel') != '')" name="move_base/DWAPlannerROS/theta_stopped_vel" type="double" value="$(arg dwa_theta_stopped_vel)"/>
+  <param if="$(eval arg('nav_controller_frequency') != '')" name="move_base/controller_frequency" type="double" value="$(arg nav_controller_frequency)"/>
+  <param if="$(eval arg('nav_oscillation_timeout') != '')" name="move_base/oscillation_timeout" type="double" value="$(arg nav_oscillation_timeout)"/>
+  <!-- 全局路线离障碍远一点（11-15 学校沙盘）：厂家全局代价地图 inflation_radius 0.0001（等于不膨胀），GlobalPlanner 的路线贴着
+       障碍走，A_street → junction 离 A 街人偶只有 2.5–8 cm（车 0.35 × 0.30 m），车跟不上、倒车、原地转、丢定位。0.25 m、
+       cost_scaling_factor 10 时，真 move_base 给两条路线每段规划都离障碍 ≥ 0.22 m、车身不碰（起点偏 4 cm / 3° 也一样），
+       又小于最近的点位离障碍的 0.275 m，目标都到得了（runs/finals/navsim_1115）。厂家代价地图用的是旧写法（没有 plugins），
+       global_costmap/ 下的旧参数名会被挪进各层，所以写旧名字。局部代价地图不动（DWA 自己按车身轮廓查碰撞）。
+       11-19 改成 0.20（用户定"改成 20 cm"）：二号灯龙门架的腿离下路中线 22.6 cm，0.25 盖住了中线，下路往东整段被推到偏南，
+       车身离南线只剩 2.9–3.7 cm（11-19 三轮实车）。0.20 时实车（14:58 路线 L）离南线 5.9 cm；过二号灯门洞时车身离西腿 8.7–10.5 cm
+       （0.25 时 10.3–17.0），两条路线 make_plan 都不碰车身，A 街、牌、楼、桶那几段的路线和 0.25 时一样。 -->
+  <!-- costmap_map（见上）：另开一个地图服务发 /costmap_map，全局代价地图的静态层改订它（厂家旧写法：global_costmap/map_topic
+       会被挪进 static_layer）；AMCL 照旧用 /static_map（map 那张），RViz 照旧显示 /map。 -->
+  <node if="$(eval arg('costmap_map') != '')" name="costmap_map_server" pkg="map_server" type="map_server"
+        args="$(find mobot_nav)/maps/$(arg costmap_map).yaml">
+    <remap from="map" to="costmap_map"/>
+    <remap from="map_metadata" to="costmap_map_metadata"/>
+    <remap from="static_map" to="costmap_static_map"/>
+  </node>
+  <param if="$(eval arg('costmap_map') != '')" name="move_base/global_costmap/map_topic" type="string" value="/costmap_map"/>
+  <param name="move_base/global_costmap/inflation_radius" type="double" value="0.20"/>
+  <param name="move_base/global_costmap/cost_scaling_factor" type="double" value="10.0"/>
+  <!-- 恢复动作：厂家默认（清地图、原地转、狠清地图、原地转）清的是叫 obstacles 的层，旧写法的代价地图里那层叫 obstacle_layer，
+       所以什么都没清掉（11-15 假车：两次清完旧障碍还在；车上 11-13/14 也只有 clear_costmaps 服务管用）。原地转（rotate_recovery）
+       在自己的循环里以最高 1.0 rad/s 转，取消目标也不停：cancel_all_goals 后 10 s 里还发了 194 条转向，手柄交还控制后车又转了
+       64°。改成：两次都把 obstacle_layer 全清（和 backends/ros1.py 的 goto 重试前做的一样），不原地转。
+       两次都全清（11-16 夜）：reset_distance r 是"留下车周围 r × r 的方块、清掉外面"，厂家的局部代价地图本身就是 3 × 3 m，原来第一次
+       的 3.0 等于车附近什么都没清。20:53 那轮原地转被判碰撞 33 次、清图 11 次，卡住的 7 段一共开了 130 s：每次卡住都要等两回
+       controller_patience，第二次全清后才转得动。 -->
+  <rosparam ns="move_base">
+    recovery_behaviors:
+      - {name: clear_all, type: clear_costmap_recovery/ClearCostmapRecovery}
+      - {name: clear_all_again, type: clear_costmap_recovery/ClearCostmapRecovery}
+    clear_all: {reset_distance: 0.0, layer_names: [obstacle_layer]}
+    clear_all_again: {reset_distance: 0.0, layer_names: [obstacle_layer]}
+  </rosparam>
+  <!-- 局部规划器给不出指令（如"Rotation cmd in collision"）时，move_base 先等 controller_patience 再恢复，每次恢复后再等一回。
+       厂家 3 s；清图就能放开这种卡住，所以只等 1 s。 -->
+  <param name="move_base/controller_patience" type="double" value="1.0"/>
+</launch>

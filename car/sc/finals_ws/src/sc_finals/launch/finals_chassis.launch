@@ -1,0 +1,20 @@
+<launch>
+  <!-- "底盘"终端（scripts/finals_start.py 开）：厂家的底盘、雷达、IMU、EKF（mobot_nav bringup_robot.launch）+ 速度指令
+       看门狗（finals_base.launch：guard、cmd_timeout）+ Dabai 彩色相机。
+       厂家文件不改，只是 include。彩色分辨率和 finals.launch 的同名参数一样（11-13 定为 1920x1080@10，厂家默认 640x480@10） -->
+  <arg name="camera" default="true"/>
+  <arg name="color_width" default="1920"/>
+  <arg name="color_height" default="1080"/>
+  <arg name="color_fps" default="10"/>
+  <arg name="guard" default="true"/>
+  <arg name="cmd_timeout" default="0.5"/>
+  <include file="$(find sc_finals)/launch/finals_base.launch">
+    <arg name="guard" value="$(arg guard)"/>
+    <arg name="cmd_timeout" value="$(arg cmd_timeout)"/>
+  </include>
+  <include if="$(arg camera)" file="$(find orbbec_camera)/launch/dabai_dcw2.launch">
+    <arg name="color_width" value="$(arg color_width)"/>
+    <arg name="color_height" value="$(arg color_height)"/>
+    <arg name="color_fps" value="$(arg color_fps)"/>
+  </include>
+</launch>
