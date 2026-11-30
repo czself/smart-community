@@ -2,6 +2,15 @@
 
 智算三行队的智慧社区项目，包含同一个巡检任务在省赛仿真和国赛实车上的两套实现。省赛在 Gazebo 中完成建图、导航和十点巡检。国赛在 MO-ASSEMBOTS-X 上接入实体传感器，执行站点任务并生成结构化识别结果。
 
+## 技术栈
+
+| 层级 | 省赛仿真 | 国赛实车 |
+| --- | --- | --- |
+| 平台与任务 | ROS Noetic、Gazebo Classic、Python 路线执行与速度门控 | ROS Noetic、MO-ASSEMBOTS-X、Python 站点调度与裁判上报 |
+| 运动 | GMapping、AMCL、Navfn、C++ ForwardPathFollower，接入激光、深度相机与轮式里程计 | 对接车载移动接口，按站点配置组织到点、取图和重试 |
+| 视觉 | YOLO 人物检测、PaddleOCR 车牌识别 | 相机与红外图像处理，覆盖亮灯、停车区计数、热异常等站点 |
+| 验证 | 路线执行、速度门控和视觉数据的离线检查 | 原图与位姿留存、离线重放和任务逻辑测试 |
+
 ## 项目结构
 
 | 目录 | 内容 |
@@ -31,6 +40,10 @@
 | 红外图像逐层检测热点 | [thermal.py](car/sc/finals_ws/src/sc_finals/src/sc_finals/vision/thermal.py) |
 
 [实车源码与离线验证](car/README.md)
+
+## 验证记录
+
+首次公开版本离线验证通过 **19 项省赛仿真相关测试**和 **57 项国赛实车源码测试**。在 [sim/README.md](sim/README.md) 查看仿真启动与离线验证入口，在 [car/README.md](car/README.md) 查看实车源码测试与部署依赖。离线记录的范围是发布时的仿真相关逻辑与国赛源码。
 
 ## 技术资料
 
